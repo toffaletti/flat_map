@@ -16,7 +16,7 @@ readme = "README.md"
 keywords = ["map", "data-structure"]
 categories = ["data-structures"]
 edition = "2024"
-rust-version = "1.86"
+rust-version = "1.100"
 
 include = [
     "src/*.rs",
@@ -40,6 +40,8 @@ default = ["std"]
 # `serde1` is the historical feature name.
 serde1 = ["dep:serde"]
 serde = ["serde1"]
+# Custom-allocator support via Vec<T, A> (stabilized in Rust 1.100).
+allocator-api = []
 
 [dev-dependencies]
 rand = { version = "0.10" }

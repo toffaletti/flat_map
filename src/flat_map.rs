@@ -1,6 +1,8 @@
 use self::Entry::*;
+use alloc::alloc::Global;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::alloc::Allocator;
 use core::borrow::{Borrow, BorrowMut};
 use core::cmp::Ordering;
 use core::fmt;
@@ -11,29 +13,29 @@ use core::mem::swap;
 use core::ops::{Index, IndexMut};
 use core::slice;
 
-#[derive(Clone, Default)]
-pub struct FlatMap<K, V> {
-    v: Vec<(K, V)>,
+#[derive(Clone)]
+pub struct FlatMap<K, V, A: Allocator = Global> {
+    v: Vec<(K, V), A>,
 }
 
-pub enum Entry<'a, K: 'a, V: 'a> {
-    Vacant(VacantEntry<'a, K, V>),
-    Occupied(OccupiedEntry<'a, K, V>),
+pub enum Entry<'a, K: 'a, V: 'a, A: Allocator = Global> {
+    Vacant(VacantEntry<'a, K, V, A>),
+    Occupied(OccupiedEntry<'a, K, V, A>),
 }
 
-pub struct VacantEntry<'a, K: 'a, V: 'a> {
-    v: &'a mut Vec<(K, V)>,
+pub struct VacantEntry<'a, K: 'a, V: 'a, A: Allocator = Global> {
+    v: &'a mut Vec<(K, V), A>,
     key: K,
     index: usize,
 }
 
-pub struct OccupiedEntry<'a, K: 'a, V: 'a> {
-    v: &'a mut Vec<(K, V)>,
+pub struct OccupiedEntry<'a, K: 'a, V: 'a, A: Allocator = Global> {
+    v: &'a mut Vec<(K, V), A>,
     index: usize,
 }
 
-pub struct IntoIter<K, V> {
-    inner: vec::IntoIter<(K, V)>,
+pub struct IntoIter<K, V, A: Allocator = Global> {
+    inner: vec::IntoIter<(K, V), A>,
 }
 
 pub struct IterMut<'a, K: 'a, V: 'a> {
@@ -59,7 +61,15 @@ pub struct Values<'a, K: 'a, V: 'a> {
     inner: Map<Iter<'a, K, V>, ValueFn<'a, K, V>>,
 }
 
-impl<K, V> FlatMap<K, V> {
+impl<K, V, A: Allocator + Default> Default for FlatMap<K, V, A> {
+    fn default() -> Self {
+        Self {
+            v: Vec::new_in(A::default()),
+        }
+    }
+}
+
+impl<K, V> FlatMap<K, V, Global> {
     pub const fn new() -> Self {
         Self { v: Vec::new() }
     }
@@ -69,7 +79,73 @@ impl<K, V> FlatMap<K, V> {
             v: Vec::with_capacity(capacity),
         }
     }
+}
 
+impl<K, V, A: Allocator> FlatMap<K, V, A> {
+    /// Constructs a new, empty `FlatMap` with the given allocator.
+    ///
+    /// The map will not allocate until elements are inserted into it.
+    #[cfg(feature = "allocator-api")]
+    pub fn new_in(alloc: A) -> Self {
+        Self {
+            v: Vec::new_in(alloc),
+        }
+    }
+
+    /// Constructs a new, empty `FlatMap` with at least the specified
+    /// capacity, using the given allocator.
+    #[cfg(feature = "allocator-api")]
+    pub fn with_capacity_in(capacity: usize, alloc: A) -> Self {
+        Self {
+            v: Vec::with_capacity_in(capacity, alloc),
+        }
+    }
+
+    /// Returns a reference to the allocator backing this map.
+    #[cfg(feature = "allocator-api")]
+    pub fn allocator(&self) -> &A {
+        self.v.allocator()
+    }
+
+    /// Attempts to reserve capacity for at least `additional` more elements,
+    /// returning an error instead of aborting on allocation failure.
+    ///
+    /// Note: `Vec::try_with_capacity_in` is still nightly-only
+    /// (`allocator_ext`), so fallible construction is not available on
+    /// stable; use this on an existing map instead.
+    #[cfg(feature = "allocator-api")]
+    pub fn try_reserve(
+        &mut self,
+        additional: usize,
+    ) -> Result<(), alloc::collections::TryReserveError> {
+        self.v.try_reserve(additional)
+    }
+
+    /// Attempts to reserve capacity for exactly `additional` more elements,
+    /// returning an error instead of aborting on allocation failure.
+    #[cfg(feature = "allocator-api")]
+    pub fn try_reserve_exact(
+        &mut self,
+        additional: usize,
+    ) -> Result<(), alloc::collections::TryReserveError> {
+        self.v.try_reserve_exact(additional)
+    }
+
+    /// Collects an iterator into a `FlatMap` using the given allocator.
+    #[cfg(feature = "allocator-api")]
+    pub fn from_iter_in<T: IntoIterator<Item = (K, V)>>(iter: T, alloc: A) -> Self
+    where
+        K: Ord,
+    {
+        let mut vec: Vec<(K, V), A> = Vec::new_in(alloc);
+        vec.extend(iter);
+        vec.sort_by(|kv1, kv2| kv1.0.cmp(&kv2.0));
+        vec.dedup_by(|kv1, kv2| kv1.0 == kv2.0);
+        Self { v: vec }
+    }
+}
+
+impl<K, V, A: Allocator> FlatMap<K, V, A> {
     /// Returns the number of elements the `FlatMap` can hold without
     /// reallocating.
     ///
@@ -158,7 +234,7 @@ impl<K, V> FlatMap<K, V> {
         self.v.clear()
     }
 
-    pub fn into_inner(self) -> Vec<(K, V)> {
+    pub fn into_inner(self) -> Vec<(K, V), A> {
         self.v
     }
 
@@ -170,7 +246,7 @@ impl<K, V> FlatMap<K, V> {
     }
 }
 
-impl<K: Ord, V> FlatMap<K, V> {
+impl<K: Ord, V, A: Allocator> FlatMap<K, V, A> {
     pub fn insert(&mut self, key: K, mut v: V) -> Option<V> {
         match self.v[..].binary_search_by(|(k, _)| k.cmp(&key)) {
             Err(i) => {
@@ -185,16 +261,26 @@ impl<K: Ord, V> FlatMap<K, V> {
         }
     }
 
-    pub fn append(&mut self, other: &mut Self) {
+    pub fn append(&mut self, other: &mut Self)
+    where
+        A: Clone,
+    {
         self.v.reserve(other.len());
-        for (k, v) in other.v.drain(..) {
+        // `Vec::drain` requires the nightly `AllocatorNightly` bound for
+        // generic `A`, so take the whole backing vec instead.
+        for (k, v) in other.v.split_off(0) {
             self.insert(k, v);
         }
     }
 
-    pub fn split_off(&mut self, key: &K) -> Self {
+    pub fn split_off(&mut self, key: &K) -> Self
+    where
+        A: Clone,
+    {
         match self.v[..].binary_search_by(|(k, _)| k.cmp(key)) {
-            Err(_) => Self::new(),
+            Err(_) => Self {
+                v: Vec::new_in(self.v.allocator().clone()),
+            },
             Ok(at) => {
                 let v = self.v.split_off(at);
                 Self { v }
@@ -250,7 +336,7 @@ impl<K: Ord, V> FlatMap<K, V> {
         }
     }
 
-    pub fn entry(&mut self, key: K) -> Entry<'_, K, V> {
+    pub fn entry(&mut self, key: K) -> Entry<'_, K, V, A> {
         match self.v[..].binary_search_by(|(k, _)| k.cmp(&key)) {
             Err(i) => Vacant(VacantEntry {
                 v: &mut self.v,
@@ -279,7 +365,7 @@ impl<K: Ord, V> FlatMap<K, V> {
     }
 }
 
-impl<'a, K: Ord, V> Entry<'a, K, V> {
+impl<'a, K: Ord, V, A: Allocator> Entry<'a, K, V, A> {
     pub fn or_insert(self, default: V) -> &'a mut V {
         match self {
             Occupied(entry) => entry.into_mut(),
@@ -295,7 +381,7 @@ impl<'a, K: Ord, V> Entry<'a, K, V> {
     }
 }
 
-impl<'a, K: Ord, V> VacantEntry<'a, K, V> {
+impl<'a, K: Ord, V, A: Allocator> VacantEntry<'a, K, V, A> {
     pub fn insert(self, value: V) -> &'a mut V {
         self.v.insert(self.index, (self.key, value));
         let (_, value) = &mut self.v[self.index];
@@ -303,7 +389,7 @@ impl<'a, K: Ord, V> VacantEntry<'a, K, V> {
     }
 }
 
-impl<'a, K: Ord, V> OccupiedEntry<'a, K, V> {
+impl<'a, K: Ord, V, A: Allocator> OccupiedEntry<'a, K, V, A> {
     pub fn key(&self) -> &K {
         let (key, _) = &self.v[self.index];
         key
@@ -382,7 +468,7 @@ impl<'a, K, V> DoubleEndedIterator for IterMut<'a, K, V> {
 
 impl<'a, K, V> ExactSizeIterator for IterMut<'a, K, V> {}
 
-impl<K, V> Iterator for IntoIter<K, V> {
+impl<K, V, A: Allocator> Iterator for IntoIter<K, V, A> {
     type Item = (K, V);
 
     fn next(&mut self) -> Option<(K, V)> {
@@ -393,26 +479,26 @@ impl<K, V> Iterator for IntoIter<K, V> {
     }
 }
 
-impl<K, V> DoubleEndedIterator for IntoIter<K, V> {
+impl<K, V, A: Allocator> DoubleEndedIterator for IntoIter<K, V, A> {
     fn next_back(&mut self) -> Option<(K, V)> {
         self.inner.next_back()
     }
 }
 
-impl<K, V> ExactSizeIterator for IntoIter<K, V> {}
+impl<K, V, A: Allocator> ExactSizeIterator for IntoIter<K, V, A> {}
 
-impl<K, V> IntoIterator for FlatMap<K, V> {
+impl<K, V, A: Allocator> IntoIterator for FlatMap<K, V, A> {
     type Item = (K, V);
-    type IntoIter = IntoIter<K, V>;
+    type IntoIter = IntoIter<K, V, A>;
 
-    fn into_iter(self) -> IntoIter<K, V> {
+    fn into_iter(self) -> IntoIter<K, V, A> {
         IntoIter {
             inner: self.v.into_iter(),
         }
     }
 }
 
-impl<'a, K, V> IntoIterator for &'a FlatMap<K, V> {
+impl<'a, K, V, A: Allocator> IntoIterator for &'a FlatMap<K, V, A> {
     type Item = (&'a K, &'a V);
     type IntoIter = Iter<'a, K, V>;
 
@@ -423,7 +509,7 @@ impl<'a, K, V> IntoIterator for &'a FlatMap<K, V> {
     }
 }
 
-impl<'a, K, V> IntoIterator for &'a mut FlatMap<K, V> {
+impl<'a, K, V, A: Allocator> IntoIterator for &'a mut FlatMap<K, V, A> {
     type Item = (&'a K, &'a mut V);
     type IntoIter = IterMut<'a, K, V>;
 
@@ -488,16 +574,19 @@ impl<'a, K, V> DoubleEndedIterator for Values<'a, K, V> {
 
 impl<'a, K, V> ExactSizeIterator for Values<'a, K, V> {}
 
-impl<K: Ord, V> FromIterator<(K, V)> for FlatMap<K, V> {
-    fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> FlatMap<K, V> {
-        let mut vec: Vec<_> = iter.into_iter().collect();
+impl<K: Ord, V, A: Allocator + Default> FromIterator<(K, V)> for FlatMap<K, V, A> {
+    fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> FlatMap<K, V, A> {
+        // `Vec<T, A>` has no generic `FromIterator` on stable, so build
+        // the backing vec explicitly from the default allocator.
+        let mut vec: Vec<(K, V), A> = Vec::new_in(A::default());
+        vec.extend(iter);
         vec.sort_by(|kv1, kv2| kv1.0.cmp(&kv2.0));
         vec.dedup_by(|kv1, kv2| kv1.0 == kv2.0);
         Self { v: vec }
     }
 }
 
-impl<K: Ord, V> Extend<(K, V)> for FlatMap<K, V> {
+impl<K: Ord, V, A: Allocator> Extend<(K, V)> for FlatMap<K, V, A> {
     fn extend<T: IntoIterator<Item = (K, V)>>(&mut self, iter: T) {
         for (k, v) in iter {
             self.insert(k, v);
@@ -505,13 +594,13 @@ impl<K: Ord, V> Extend<(K, V)> for FlatMap<K, V> {
     }
 }
 
-impl<'a, K: Ord + Copy, V: Copy> Extend<(&'a K, &'a V)> for FlatMap<K, V> {
+impl<'a, K: Ord + Copy, V: Copy, A: Allocator> Extend<(&'a K, &'a V)> for FlatMap<K, V, A> {
     fn extend<I: IntoIterator<Item = (&'a K, &'a V)>>(&mut self, iter: I) {
         self.extend(iter.into_iter().map(|(&key, &value)| (key, value)));
     }
 }
 
-impl<K: Hash, V: Hash> Hash for FlatMap<K, V> {
+impl<K: Hash, V: Hash, A: Allocator> Hash for FlatMap<K, V, A> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         for elt in self {
             elt.hash(state);
@@ -519,33 +608,33 @@ impl<K: Hash, V: Hash> Hash for FlatMap<K, V> {
     }
 }
 
-impl<K: Ord, V: Ord> Ord for FlatMap<K, V> {
-    fn cmp(&self, other: &FlatMap<K, V>) -> Ordering {
+impl<K: Ord, V: Ord, A: Allocator> Ord for FlatMap<K, V, A> {
+    fn cmp(&self, other: &FlatMap<K, V, A>) -> Ordering {
         self.iter().cmp(other.iter())
     }
 }
 
-impl<K: PartialEq, V: PartialEq> PartialEq for FlatMap<K, V> {
-    fn eq(&self, other: &FlatMap<K, V>) -> bool {
+impl<K: PartialEq, V: PartialEq, A: Allocator> PartialEq for FlatMap<K, V, A> {
+    fn eq(&self, other: &FlatMap<K, V, A>) -> bool {
         self.len() == other.len() && self.iter().zip(other.iter()).all(|(a, b)| a == b)
     }
 }
 
-impl<K: Eq, V: Eq> Eq for FlatMap<K, V> {}
+impl<K: Eq, V: Eq, A: Allocator> Eq for FlatMap<K, V, A> {}
 
-impl<K: PartialOrd, V: PartialOrd> PartialOrd for FlatMap<K, V> {
-    fn partial_cmp(&self, other: &FlatMap<K, V>) -> Option<Ordering> {
+impl<K: PartialOrd, V: PartialOrd, A: Allocator> PartialOrd for FlatMap<K, V, A> {
+    fn partial_cmp(&self, other: &FlatMap<K, V, A>) -> Option<Ordering> {
         self.iter().partial_cmp(other.iter())
     }
 }
 
-impl<K: Debug, V: Debug> Debug for FlatMap<K, V> {
+impl<K: Debug, V: Debug, A: Allocator> Debug for FlatMap<K, V, A> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.debug_map().entries(self.iter()).finish()
     }
 }
 
-impl<K: Ord, Q: ?Sized, V> Index<&Q> for FlatMap<K, V>
+impl<K: Ord, Q: ?Sized, V, A: Allocator> Index<&Q> for FlatMap<K, V, A>
 where
     K: Borrow<Q>,
     Q: Ord,
@@ -557,7 +646,7 @@ where
     }
 }
 
-impl<K: Ord, Q: ?Sized, V> IndexMut<&Q> for FlatMap<K, V>
+impl<K: Ord, Q: ?Sized, V, A: Allocator> IndexMut<&Q> for FlatMap<K, V, A>
 where
     K: BorrowMut<Q>,
     Q: Ord,
@@ -602,13 +691,14 @@ mod serde_impl {
     // {"v": [["k1", "v1"],["k2", "v2"]]}
 
     use super::FlatMap;
+    use alloc::alloc::Global;
     use core::fmt;
     use core::marker::PhantomData;
     use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
     use serde::ser::SerializeMap;
     use serde::{Serialize, Serializer};
 
-    impl<K, V> Serialize for FlatMap<K, V>
+    impl<K, V> Serialize for FlatMap<K, V, Global>
     where
         K: Ord + Serialize,
         V: Serialize,
@@ -642,7 +732,7 @@ mod serde_impl {
         K: Deserialize<'de>,
         V: Deserialize<'de>,
     {
-        type Value = FlatMap<K, V>;
+        type Value = FlatMap<K, V, Global>;
 
         fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
             formatter.write_str("a flat_map")
@@ -660,7 +750,7 @@ mod serde_impl {
         }
     }
 
-    impl<'de, K: Ord, V> Deserialize<'de> for FlatMap<K, V>
+    impl<'de, K: Ord, V> Deserialize<'de> for FlatMap<K, V, Global>
     where
         K: Deserialize<'de>,
         V: Deserialize<'de>,

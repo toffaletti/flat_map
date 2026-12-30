@@ -522,7 +522,7 @@ fn rand_data(len: usize) -> Vec<(u32, u32)> {
 fn test_split_off_empty_right() {
     let mut data = rand_data(173);
 
-    let mut map = FlatMap::from_iter(data.clone());
+    let mut map: FlatMap<u32, u32> = FlatMap::from_iter(data.clone());
     let right = map.split_off(&(data.iter().max().unwrap().0 + 1));
 
     data.sort();
@@ -534,7 +534,7 @@ fn test_split_off_empty_right() {
 fn test_split_off_empty_left() {
     let mut data = rand_data(314);
 
-    let mut map = FlatMap::from_iter(data.clone());
+    let mut map: FlatMap<u32, u32> = FlatMap::from_iter(data.clone());
     let right = map.split_off(&data.iter().min().unwrap().0);
 
     data.sort();
@@ -548,7 +548,7 @@ fn test_split_off_large_random_sorted() {
     // special case with maximum height.
     data.sort();
 
-    let mut map = FlatMap::from_iter(data.clone());
+    let mut map: FlatMap<u32, u32> = FlatMap::from_iter(data.clone());
     let key = data[data.len() / 2].0;
     let right = map.split_off(&key);
 
@@ -571,4 +571,108 @@ fn test_serde() {
     let json = serde_json::to_string(&map).unwrap();
     let new_map: FlatMap<u64, u64> = serde_json::from_str(&json).unwrap();
     assert_eq!(new_map.get(&18), map.get(&18));
+}
+
+#[cfg(feature = "allocator-api")]
+mod allocator_api {
+    use super::FlatMap;
+    use std::alloc::{AllocError, Allocator, Global, Layout, System};
+    use std::ptr::NonNull;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn new_in_and_with_capacity_in() {
+        let mut map = FlatMap::<i32, i32, Global>::new_in(Global);
+        map.insert(1, 10);
+        assert_eq!(map.get(&1), Some(&10));
+        let _ = map.allocator(); // Global allocator
+
+        let mut map: FlatMap<i32, i32, System> = FlatMap::with_capacity_in(10, System);
+        assert!(map.capacity() >= 10);
+        map.insert(2, 20);
+        assert_eq!(map.get(&2), Some(&20));
+
+        let map: FlatMap<i32, i32, System> =
+            FlatMap::from_iter_in([(1, 10), (2, 20), (1, 100)], System);
+        assert_eq!(map.len(), 2);
+        assert_eq!(map.get(&1), Some(&10)); // dedup keeps the first occurrence
+    }
+
+    #[test]
+    fn try_reserve() {
+        let mut map = FlatMap::<i32, i32, Global>::new_in(Global);
+        assert!(map.try_reserve(16).is_ok());
+        assert!(map.try_reserve_exact(16).is_ok());
+        assert!(map.capacity() >= 16);
+    }
+
+    #[test]
+    fn into_inner_keeps_allocator() {
+        let map = FlatMap::<i32, i32, System>::with_capacity_in(4, System);
+        let vec: std::vec::Vec<(i32, i32), System> = map.into_inner();
+        assert!(vec.is_empty());
+    }
+
+    // Counting allocator delegating to `Global`, used to verify that
+    // `FlatMap` really allocates through the supplied allocator.
+    #[derive(Clone)]
+    struct Counting {
+        allocations: &'static AtomicUsize,
+    }
+
+    impl Default for Counting {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Counting {
+        fn new() -> Self {
+            static COUNT: AtomicUsize = AtomicUsize::new(0);
+            Self {
+                allocations: &COUNT,
+            }
+        }
+    }
+
+    unsafe impl Allocator for Counting {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            self.allocations.fetch_add(1, Ordering::SeqCst);
+            Global.allocate(layout)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            unsafe { Global.deallocate(ptr, layout) }
+        }
+    }
+
+    #[test]
+    fn custom_allocator_is_used() {
+        let before = Counting::new().allocations.load(Ordering::SeqCst);
+        let mut map = FlatMap::with_capacity_in(8, Counting::new());
+        map.insert(1, 10);
+        let after = Counting::new().allocations.load(Ordering::SeqCst);
+        assert!(after > before, "expected allocations through Counting");
+        assert_eq!(map.get(&1), Some(&10));
+        assert!(std::ptr::eq(
+            map.allocator().allocations,
+            Counting::new().allocations
+        ));
+    }
+
+    #[test]
+    fn append_and_split_off_with_custom_allocator() {
+        let mut a: FlatMap<i32, i32, Counting> = FlatMap::new_in(Counting::new());
+        a.insert(1, 1);
+        a.insert(3, 3);
+        let mut b: FlatMap<i32, i32, Counting> = FlatMap::new_in(Counting::new());
+        b.insert(2, 2);
+        a.append(&mut b);
+        assert_eq!(a.len(), 3);
+        assert_eq!(a.get(&2), Some(&2));
+
+        let right = a.split_off(&3);
+        assert_eq!(a.len(), 2);
+        assert_eq!(right.get(&3), Some(&3));
+    }
 }
