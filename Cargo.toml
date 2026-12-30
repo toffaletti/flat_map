@@ -1,6 +1,6 @@
 [package]
 name = "flat_map"
-version = "0.0.10"
+version = "0.1.0"
 authors = [
     "Jason Toffaletti <toffaletti@gmail.com>",
     "Michael Dilger <mike@optcomp.nz>",
@@ -13,27 +13,39 @@ description = "A compact map stored as a vector of key, value pairs."
 license = "Apache-2.0"
 repository = "https://github.com/toffaletti/flat_map.git"
 readme = "README.md"
+keywords = ["map", "data-structure"]
+categories = ["data-structures"]
+edition = "2024"
+rust-version = "1.86"
 
 include = [
     "src/*.rs",
-    "test/*.rs",
+    "tests/*.rs",
+    "benches/*.rs",
     "Cargo.toml",
     "README.md",
+    "LICENSE",
 ]
 
 [lib]
 name = "flat_map"
-doctest = false
 
 [dependencies]
-serde = { version = "1.0", default-features = false, optional = true }
-serde_derive = { version = "1.0", optional = true }
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"], optional = true }
 
 [features]
 std = []
 default = ["std"]
-serde1 = ["serde", "serde_derive"]
+# Enables serde (de)serialization. `serde` is an alias kept for convenience;
+# `serde1` is the historical feature name.
+serde1 = ["dep:serde"]
+serde = ["serde1"]
 
 [dev-dependencies]
-serde_json = { version = "1.0"}
-rand = { version = "0.4" }
+rand = { version = "0.10" }
+serde_json = { version = "1.0" }
+criterion = { version = "0.8" }
+
+[[bench]]
+name = "flat_map"
+harness = false

@@ -1,15 +1,15 @@
 use self::Entry::*;
-use std::borrow::{Borrow, BorrowMut};
-use std::cmp::Ordering;
-use std::fmt;
-use std::fmt::Debug;
-use std::hash::{Hash, Hasher};
-use std::iter::{FromIterator, Map};
-use std::mem::swap;
-use std::ops::{Index, IndexMut};
-use std::slice;
-use std::vec;
-use std::vec::Vec;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::borrow::{Borrow, BorrowMut};
+use core::cmp::Ordering;
+use core::fmt;
+use core::fmt::Debug;
+use core::hash::{Hash, Hasher};
+use core::iter::{FromIterator, Map};
+use core::mem::swap;
+use core::ops::{Index, IndexMut};
+use core::slice;
 
 #[derive(Clone, Default)]
 pub struct FlatMap<K, V> {
@@ -48,26 +48,29 @@ pub struct Iter<'a, K: 'a, V: 'a> {
     inner: slice::Iter<'a, (K, V)>,
 }
 
+type KeyFn<'a, K, V> = fn((&'a K, &'a V)) -> &'a K;
+type ValueFn<'a, K, V> = fn((&'a K, &'a V)) -> &'a V;
+
 pub struct Keys<'a, K: 'a, V: 'a> {
-    inner: Map<Iter<'a, K, V>, fn((&'a K, &'a V)) -> &'a K>,
+    inner: Map<Iter<'a, K, V>, KeyFn<'a, K, V>>,
 }
 
 pub struct Values<'a, K: 'a, V: 'a> {
-    inner: Map<Iter<'a, K, V>, fn((&'a K, &'a V)) -> &'a V>,
+    inner: Map<Iter<'a, K, V>, ValueFn<'a, K, V>>,
 }
 
 impl<K, V> FlatMap<K, V> {
-    pub fn new() -> FlatMap<K, V> {
-        FlatMap { v: vec![] }
+    pub const fn new() -> Self {
+        Self { v: Vec::new() }
     }
 
-    pub fn with_capacity(capacity: usize) -> FlatMap<K, V> {
-        FlatMap {
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
             v: Vec::with_capacity(capacity),
         }
     }
 
-    /// Returns the number of elements the `VecMap` can hold without
+    /// Returns the number of elements the `FlatMap` can hold without
     /// reallocating.
     ///
     /// # Examples
@@ -119,13 +122,13 @@ impl<K, V> FlatMap<K, V> {
         }
     }
 
-    pub fn iter_mut(&mut self) -> IterMut<K, V> {
+    pub fn iter_mut(&mut self) -> IterMut<'_, K, V> {
         IterMut {
             inner: self.v.iter_mut(),
         }
     }
 
-    pub fn values_mut(&mut self) -> ValuesMut<K, V> {
+    pub fn values_mut(&mut self) -> ValuesMut<'_, K, V> {
         ValuesMut {
             inner: self.iter_mut(),
         }
@@ -160,21 +163,22 @@ impl<K, V> FlatMap<K, V> {
     }
 
     pub fn retain<F>(&mut self, mut f: F)
-    where F: FnMut(&K, &V) -> bool
+    where
+        F: FnMut(&K, &V) -> bool,
     {
-        self.v.retain(|(v, k)| f(v, k))
+        self.v.retain(|(k, v)| f(k, v))
     }
 }
 
 impl<K: Ord, V> FlatMap<K, V> {
     pub fn insert(&mut self, key: K, mut v: V) -> Option<V> {
-        match self.v[..].binary_search_by(|&(ref k, _)| k.cmp(&key)) {
+        match self.v[..].binary_search_by(|(k, _)| k.cmp(&key)) {
             Err(i) => {
                 self.v.insert(i, (key, v));
                 None
             }
             Ok(i) => {
-                let &mut (_, ref mut value) = &mut self.v[i];
+                let (_, value) = &mut self.v[i];
                 swap(value, &mut v);
                 Some(v)
             }
@@ -189,33 +193,33 @@ impl<K: Ord, V> FlatMap<K, V> {
     }
 
     pub fn split_off(&mut self, key: &K) -> Self {
-        match self.v[..].binary_search_by(|&(ref k, _)| k.cmp(key)) {
+        match self.v[..].binary_search_by(|(k, _)| k.cmp(key)) {
             Err(_) => Self::new(),
             Ok(at) => {
                 let v = self.v.split_off(at);
-                FlatMap { v: v }
+                Self { v }
             }
         }
     }
 
-    pub fn get<Q: ?Sized>(&self, q: &Q) -> Option<&V>
+    pub fn get<Q>(&self, q: &Q) -> Option<&V>
     where
+        Q: ?Sized + Ord,
         K: Borrow<Q>,
-        Q: Ord,
     {
-        match self.v[..].binary_search_by(|&(ref k, _)| k.borrow().cmp(q)) {
+        match self.v[..].binary_search_by(|(k, _)| k.borrow().cmp(q)) {
             Err(_) => None,
             Ok(idx) => {
-                let (_, ref v) = self.v[idx];
+                let (_, v) = &self.v[idx];
                 Some(v)
             }
         }
     }
 
-    pub fn contains_key<Q: ?Sized>(&self, k: &Q) -> bool
+    pub fn contains_key<Q>(&self, k: &Q) -> bool
     where
+        Q: ?Sized + Ord,
         K: Borrow<Q>,
-        Q: Ord,
     {
         self.get(k).is_some()
     }
@@ -232,12 +236,12 @@ impl<K: Ord, V> FlatMap<K, V> {
     /// m.get_mut(&1).unwrap().push_str("bar");
     /// assert_eq!("foobar", m.get_mut(&1).unwrap());
     /// ```
-    pub fn get_mut<Q: ?Sized>(&mut self, q: &Q) -> Option<&mut V>
+    pub fn get_mut<Q>(&mut self, q: &Q) -> Option<&mut V>
     where
+        Q: ?Sized + Ord,
         K: Borrow<Q>,
-        Q: Ord,
     {
-        match self.v[..].binary_search_by(|&(ref k, _)| k.borrow().cmp(q)) {
+        match self.v[..].binary_search_by(|(k, _)| k.borrow().cmp(q)) {
             Err(_) => None,
             Ok(idx) => match self.v.get_mut(idx) {
                 Some(&mut (_, ref mut v)) => Some(v),
@@ -246,11 +250,11 @@ impl<K: Ord, V> FlatMap<K, V> {
         }
     }
 
-    pub fn entry(&mut self, key: K) -> Entry<K, V> {
-        match self.v[..].binary_search_by(|&(ref k, _)| k.cmp(&key)) {
+    pub fn entry(&mut self, key: K) -> Entry<'_, K, V> {
+        match self.v[..].binary_search_by(|(k, _)| k.cmp(&key)) {
             Err(i) => Vacant(VacantEntry {
                 v: &mut self.v,
-                key: key,
+                key,
                 index: i,
             }),
             Ok(i) => Occupied(OccupiedEntry {
@@ -260,12 +264,12 @@ impl<K: Ord, V> FlatMap<K, V> {
         }
     }
 
-    pub fn remove<Q: ?Sized>(&mut self, q: &Q) -> Option<V>
+    pub fn remove<Q>(&mut self, q: &Q) -> Option<V>
     where
+        Q: ?Sized + Ord,
         K: Borrow<Q>,
-        Q: Ord,
     {
-        match self.v[..].binary_search_by(|&(ref k, _)| k.borrow().cmp(q)) {
+        match self.v[..].binary_search_by(|(k, _)| k.borrow().cmp(q)) {
             Err(_) => None,
             Ok(i) => {
                 let (_, value) = self.v.remove(i);
@@ -294,34 +298,34 @@ impl<'a, K: Ord, V> Entry<'a, K, V> {
 impl<'a, K: Ord, V> VacantEntry<'a, K, V> {
     pub fn insert(self, value: V) -> &'a mut V {
         self.v.insert(self.index, (self.key, value));
-        let &mut (_, ref mut value) = &mut self.v[self.index];
+        let (_, value) = &mut self.v[self.index];
         value
     }
 }
 
 impl<'a, K: Ord, V> OccupiedEntry<'a, K, V> {
     pub fn key(&self) -> &K {
-        let (ref key, _) = self.v[self.index];
+        let (key, _) = &self.v[self.index];
         key
     }
 
     pub fn get(&self) -> &V {
-        let (_, ref value) = self.v[self.index];
+        let (_, value) = &self.v[self.index];
         value
     }
 
     pub fn get_mut(&mut self) -> &mut V {
-        let (_, ref mut value) = self.v[self.index];
+        let (_, value) = &mut self.v[self.index];
         value
     }
 
     pub fn into_mut(self) -> &'a mut V {
-        let &mut (_, ref mut value) = &mut self.v[self.index];
+        let (_, value) = &mut self.v[self.index];
         value
     }
 
     pub fn insert(&mut self, mut value: V) -> V {
-        let &mut (_, ref mut old_value) = &mut self.v[self.index];
+        let (_, old_value) = &mut self.v[self.index];
         swap(old_value, &mut value);
         value
     }
@@ -336,10 +340,7 @@ impl<'a, K, V> Iterator for Iter<'a, K, V> {
     type Item = (&'a K, &'a V);
 
     fn next(&mut self) -> Option<(&'a K, &'a V)> {
-        match self.inner.next() {
-            Some(&(ref k, ref v)) => Some((k, v)),
-            None => None,
-        }
+        self.inner.next().map(|pair| (&pair.0, &pair.1))
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.inner.size_hint()
@@ -356,10 +357,7 @@ impl<'a, K, V> Clone for Iter<'a, K, V> {
 
 impl<'a, K, V> DoubleEndedIterator for Iter<'a, K, V> {
     fn next_back(&mut self) -> Option<(&'a K, &'a V)> {
-        match self.inner.next_back() {
-            Some(&(ref k, ref v)) => Some((k, v)),
-            None => None,
-        }
+        self.inner.next_back().map(|pair| (&pair.0, &pair.1))
     }
 }
 
@@ -369,10 +367,7 @@ impl<'a, K, V> Iterator for IterMut<'a, K, V> {
     type Item = (&'a K, &'a mut V);
 
     fn next(&mut self) -> Option<(&'a K, &'a mut V)> {
-        match self.inner.next() {
-            Some(&mut (ref k, ref mut v)) => Some((k, v)),
-            None => None,
-        }
+        self.inner.next().map(|pair| (&pair.0, &mut pair.1))
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.inner.size_hint()
@@ -381,10 +376,7 @@ impl<'a, K, V> Iterator for IterMut<'a, K, V> {
 
 impl<'a, K, V> DoubleEndedIterator for IterMut<'a, K, V> {
     fn next_back(&mut self) -> Option<(&'a K, &'a mut V)> {
-        match self.inner.next_back() {
-            Some(&mut (ref k, ref mut v)) => Some((k, v)),
-            None => None,
-        }
+        self.inner.next_back().map(|pair| (&pair.0, &mut pair.1))
     }
 }
 
@@ -535,7 +527,7 @@ impl<K: Ord, V: Ord> Ord for FlatMap<K, V> {
 
 impl<K: PartialEq, V: PartialEq> PartialEq for FlatMap<K, V> {
     fn eq(&self, other: &FlatMap<K, V>) -> bool {
-        self.len() == other.len() && self.iter().zip(other).all(|(a, b)| a == b)
+        self.len() == other.len() && self.iter().zip(other.iter()).all(|(a, b)| a == b)
     }
 }
 
@@ -553,7 +545,7 @@ impl<K: Debug, V: Debug> Debug for FlatMap<K, V> {
     }
 }
 
-impl<'a, K: Ord, Q: ?Sized, V> Index<&'a Q> for FlatMap<K, V>
+impl<K: Ord, Q: ?Sized, V> Index<&Q> for FlatMap<K, V>
 where
     K: Borrow<Q>,
     Q: Ord,
@@ -565,13 +557,11 @@ where
     }
 }
 
-impl<'a, K: Ord, Q: ?Sized, V> IndexMut<&'a Q> for FlatMap<K, V>
+impl<K: Ord, Q: ?Sized, V> IndexMut<&Q> for FlatMap<K, V>
 where
     K: BorrowMut<Q>,
     Q: Ord,
 {
-    // type Output = &V;
-
     fn index_mut(&mut self, key: &Q) -> &mut V {
         self.get_mut(key).expect("no entry found for key")
     }
@@ -612,11 +602,11 @@ mod serde_impl {
     // {"v": [["k1", "v1"],["k2", "v2"]]}
 
     use super::FlatMap;
+    use core::fmt;
+    use core::marker::PhantomData;
     use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
     use serde::ser::SerializeMap;
     use serde::{Serialize, Serializer};
-    use std::fmt;
-    use std::marker::PhantomData;
 
     impl<K, V> Serialize for FlatMap<K, V>
     where

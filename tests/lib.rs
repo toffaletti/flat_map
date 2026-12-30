@@ -1,10 +1,3 @@
-#[cfg(any(feature = "serde"))]
-extern crate serde;
-#[cfg(any(feature = "serde"))]
-extern crate serde_json;
-
-extern crate flat_map;
-
 use flat_map::FlatMap;
 use flat_map::Occupied;
 use flat_map::Vacant;
@@ -27,10 +20,10 @@ fn it_works() {
     assert_eq!(m.get(&1), Some(&3));
     assert_eq!(m.remove(&42), None);
     match m.entry(1) {
-        Vacant(_) => assert!(false),
+        Vacant(_) => unreachable!(),
         Occupied(entry) => assert_eq!(entry.remove(), 3),
     }
-    assert_eq!(m.iter().last(), Some((&0, &2)));
+    assert_eq!(m.iter().next_back(), Some((&0, &2)));
     assert_eq!(m.remove(&0), Some(2));
     m.insert(0, 1);
     assert!(!m.is_empty());
@@ -357,8 +350,8 @@ fn test_bad_zst() {
     impl Eq for Bad {}
 
     impl PartialOrd for Bad {
-        fn partial_cmp(&self, _: &Self) -> Option<Ordering> {
-            Some(Ordering::Less)
+        fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+            Some(self.cmp(other))
         }
     }
 
@@ -429,7 +422,7 @@ fn test_retain() {
 }
 
 #[test]
-fn test_index(){
+fn test_index() {
     let mut map = FlatMap::new();
 
     map.insert("a", 1);
@@ -437,7 +430,6 @@ fn test_index(){
 
     map[&"a"] = 2;
     assert_eq!(map[&"a"], 2);
-
 }
 
 macro_rules! create_append_test {
@@ -560,15 +552,18 @@ fn test_split_off_large_random_sorted() {
     let key = data[data.len() / 2].0;
     let right = map.split_off(&key);
 
-    assert!(map
-        .into_iter()
-        .eq(data.clone().into_iter().filter(|x| x.0 < key)));
-    assert!(right
-        .into_iter()
-        .eq(data.into_iter().filter(|x| x.0 >= key)));
+    assert!(
+        map.into_iter()
+            .eq(data.clone().into_iter().filter(|x| x.0 < key))
+    );
+    assert!(
+        right
+            .into_iter()
+            .eq(data.into_iter().filter(|x| x.0 >= key))
+    );
 }
 
-#[cfg(feature = "serde")]
+#[cfg(feature = "serde1")]
 #[test]
 fn test_serde() {
     let mut map = FlatMap::new();
