@@ -26,3 +26,5 @@ jobs:
         run: cargo test --no-default-features
       - name: Test (no_std + serde1)
         run: cargo test --no-default-features --features serde1
+      - name: Test (no_std + allocator-api)
+        run: cargo test --no-default-features --features allocator-api

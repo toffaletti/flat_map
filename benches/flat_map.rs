@@ -3,6 +3,7 @@ use flat_map::FlatMap;
 use rand::RngExt;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use std::alloc::Global;
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::iter::FromIterator;
@@ -42,7 +43,7 @@ fn btree_map_setup() -> (BTreeMap<Key, Value>, Vec<Key>) {
 fn bench_flat_map_from_iter(c: &mut Criterion) {
     let key_vals = key_vals(1 << 10, 1 << 10);
     c.bench_function("flat_map_from_iter", |b| {
-        b.iter(|| black_box(FlatMap::from_iter(key_vals.clone())))
+        b.iter(|| black_box(FlatMap::<Key, Value, Global>::from_iter(key_vals.clone())))
     });
 }
 
