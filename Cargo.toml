@@ -10,7 +10,7 @@ authors = [
     "Guillaume Gomez <guillaume1.gomez@gmail.com>",
 ]
 description = "A compact map stored as a vector of key, value pairs."
-license = "Apache-2.0"
+license = "MIT"
 repository = "https://github.com/toffaletti/flat_map.git"
 readme = "README.md"
 keywords = ["map", "data-structure"]
