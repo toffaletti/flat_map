@@ -25,6 +25,11 @@ use core::slice;
 ///
 /// The backing vectors use allocator `A` (the global allocator by
 /// default).
+///
+/// Note: the two backing vectors double the size of `FlatMap` itself
+/// compared to a single interleaved `Vec<(K, V)>` (48 bytes vs 24 on
+/// 64-bit platforms), in exchange for the smaller probe footprint
+/// described above.
 #[derive(Clone)]
 pub struct FlatMap<K, V, A: Allocator = Global> {
     keys: Vec<K, A>,
