@@ -678,3 +678,149 @@ mod allocator_api {
         assert_eq!(right.get(&3), Some(&3));
     }
 }
+
+#[test]
+fn test_retain_preserves_sorted_order() {
+    let mut map: FlatMap<u32, u32> = (0..10).map(|i| (i, i * 10)).collect();
+    map.retain(|k, _| k % 2 == 0);
+    assert_eq!(
+        map.into_iter().collect::<Vec<_>>(),
+        vec![(0, 0), (2, 20), (4, 40), (6, 60), (8, 80)]
+    );
+
+    // Retaining everything leaves the map untouched.
+    let mut map: FlatMap<u32, u32> = (0..5).map(|i| (i, i)).collect();
+    map.retain(|_, _| true);
+    assert_eq!(
+        map.into_iter().collect::<Vec<_>>(),
+        vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)]
+    );
+
+    // Retaining nothing empties it.
+    let mut map: FlatMap<u32, u32> = (0..5).map(|i| (i, i)).collect();
+    map.retain(|_, _| false);
+    assert!(map.is_empty());
+}
+
+#[test]
+fn test_into_inner_returns_sorted_pairs() {
+    let mut map = FlatMap::new();
+    map.insert(5, "five");
+    map.insert(1, "one");
+    map.insert(3, "three");
+    map.insert(3, "THREE");
+    assert_eq!(
+        map.into_inner(),
+        vec![(1, "one"), (3, "THREE"), (5, "five")]
+    );
+}
+
+#[test]
+fn test_split_off_edges() {
+    // Empty map.
+    let mut map: FlatMap<u32, u32> = FlatMap::new();
+    let right = map.split_off(&5);
+    assert!(map.is_empty());
+    assert!(right.is_empty());
+
+    // Key not present (before the first key): split_off is a no-op
+    // returning an empty map, leaving the original untouched.
+    let mut map: FlatMap<u32, u32> = (5..10).map(|i| (i, i * 10)).collect();
+    let right = map.split_off(&1);
+    assert!(right.is_empty());
+    assert_eq!(
+        map.into_iter().collect::<Vec<_>>(),
+        (5..10).map(|i| (i, i * 10)).collect::<Vec<_>>()
+    );
+
+    // Key between existing keys.
+    let mut map: FlatMap<u32, u32> = (0..10).map(|i| (i, i * 10)).collect();
+    let right = map.split_off(&7);
+    assert_eq!(
+        map.into_iter().collect::<Vec<_>>(),
+        (0..7).map(|i| (i, i * 10)).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        right.into_iter().collect::<Vec<_>>(),
+        (7..10).map(|i| (i, i * 10)).collect::<Vec<_>>()
+    );
+
+    // Key equal to the maximum: only the maximum goes right.
+    let mut map: FlatMap<u32, u32> = (0..10).map(|i| (i, i * 10)).collect();
+    let right = map.split_off(&9);
+    assert_eq!(map.len(), 9);
+    assert_eq!(right.into_iter().collect::<Vec<_>>(), vec![(9, 90)]);
+}
+
+#[test]
+fn test_append_edges() {
+    // Append into an empty map.
+    let mut a: FlatMap<u32, u32> = FlatMap::new();
+    let mut b: FlatMap<u32, u32> = [(1, 10), (2, 20)].into_iter().collect();
+    a.append(&mut b);
+    assert_eq!(a.into_iter().collect::<Vec<_>>(), vec![(1, 10), (2, 20)]);
+    assert!(b.is_empty());
+
+    // Append an empty map.
+    let mut a: FlatMap<u32, u32> = [(1, 10)].into_iter().collect();
+    let mut b: FlatMap<u32, u32> = FlatMap::new();
+    a.append(&mut b);
+    assert_eq!(a.into_iter().collect::<Vec<_>>(), vec![(1, 10)]);
+
+    // Overlapping keys: the appended values win, order preserved.
+    let mut a: FlatMap<u32, u32> = [(1, 10), (2, 20), (3, 30)].into_iter().collect();
+    let mut b: FlatMap<u32, u32> = [(2, 200), (4, 40)].into_iter().collect();
+    a.append(&mut b);
+    assert_eq!(
+        a.into_iter().collect::<Vec<_>>(),
+        vec![(1, 10), (2, 200), (3, 30), (4, 40)]
+    );
+}
+
+// Differential test: drive FlatMap and BTreeMap with the same
+// deterministic operation sequence and require identical state.
+// This is the main guard against keys/values desync in the SoA layout.
+#[test]
+fn test_matches_btree_map_differential() {
+    use std::collections::BTreeMap;
+
+    let mut rng = DeterministicRng::new();
+    let mut flat: FlatMap<u32, u32> = FlatMap::new();
+    let mut model: BTreeMap<u32, u32> = BTreeMap::new();
+
+    for _ in 0..20_000 {
+        let key = rng.next() % 200;
+        match rng.next() % 6 {
+            0 => {
+                let value = rng.next();
+                assert_eq!(flat.insert(key, value), model.insert(key, value));
+            }
+            1 => assert_eq!(flat.remove(&key), model.remove(&key)),
+            2 => assert_eq!(flat.get(&key), model.get(&key)),
+            3 => assert_eq!(flat.contains_key(&key), model.contains_key(&key)),
+            4 => {
+                let value = rng.next();
+                assert_eq!(
+                    flat.entry(key).or_insert(value),
+                    model.entry(key).or_insert(value)
+                );
+            }
+            _ => {
+                // get_mut: check the value, then mutate both the same way.
+                assert_eq!(flat.get_mut(&key), model.get_mut(&key));
+                if let Some(v) = flat.get_mut(&key) {
+                    *v = rng.next();
+                    if let Some(mv) = model.get_mut(&key) {
+                        *mv = *v;
+                    }
+                }
+            }
+        }
+        assert_eq!(flat.len(), model.len());
+    }
+
+    assert_eq!(
+        flat.into_iter().collect::<Vec<_>>(),
+        model.into_iter().collect::<Vec<_>>()
+    );
+}
