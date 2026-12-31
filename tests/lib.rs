@@ -573,6 +573,33 @@ fn test_serde() {
     assert_eq!(new_map.get(&18), map.get(&18));
 }
 
+#[cfg(feature = "serde1")]
+#[test]
+fn test_serde_round_trips_as_json_object() {
+    // Serializes as a JSON object, not a vector of pairs.
+    let mut map: FlatMap<String, String> = FlatMap::new();
+    map.insert("one".to_string(), "1".to_string());
+    map.insert("two".to_string(), "2".to_string());
+    map.insert("three".to_string(), "3".to_string());
+    let json = serde_json::to_string(&map).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(value.is_object());
+    assert_eq!(value["two"], "2");
+
+    let round_tripped: FlatMap<String, String> = serde_json::from_str(&json).unwrap();
+    assert_eq!(round_tripped, map);
+}
+
+#[cfg(feature = "serde1")]
+#[test]
+fn test_serde_empty_map() {
+    let map: FlatMap<u32, String> = FlatMap::new();
+    let json = serde_json::to_string(&map).unwrap();
+    assert_eq!(json, "{}");
+    let round_tripped: FlatMap<u32, String> = serde_json::from_str(&json).unwrap();
+    assert!(round_tripped.is_empty());
+}
+
 #[cfg(feature = "allocator-api")]
 mod allocator_api {
     use super::FlatMap;
@@ -620,6 +647,7 @@ mod allocator_api {
     #[derive(Clone)]
     struct Counting {
         allocations: &'static AtomicUsize,
+        deallocations: &'static AtomicUsize,
     }
 
     impl Default for Counting {
@@ -630,9 +658,11 @@ mod allocator_api {
 
     impl Counting {
         fn new() -> Self {
-            static COUNT: AtomicUsize = AtomicUsize::new(0);
+            static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+            static DEALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
             Self {
-                allocations: &COUNT,
+                allocations: &ALLOCATIONS,
+                deallocations: &DEALLOCATIONS,
             }
         }
     }
@@ -644,6 +674,7 @@ mod allocator_api {
         }
 
         unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            self.deallocations.fetch_add(1, Ordering::SeqCst);
             unsafe { Global.deallocate(ptr, layout) }
         }
     }
@@ -660,6 +691,39 @@ mod allocator_api {
             map.allocator().allocations,
             Counting::new().allocations
         ));
+    }
+
+    #[test]
+    fn deallocations_balance_allocations_on_drop() {
+        // Each allocation (including buffers freed by growth) must be
+        // matched by exactly one deallocation once the map is dropped.
+        let before_alloc = Counting::new().allocations.load(Ordering::SeqCst);
+        let before_dealloc = Counting::new().deallocations.load(Ordering::SeqCst);
+        {
+            let mut map: FlatMap<u32, u32, Counting> = FlatMap::new_in(Counting::new());
+            for i in 0..100 {
+                map.insert(i, i * 2);
+            }
+            assert_eq!(map.len(), 100);
+        }
+        let allocs = Counting::new().allocations.load(Ordering::SeqCst) - before_alloc;
+        let deallocs = Counting::new().deallocations.load(Ordering::SeqCst) - before_dealloc;
+        assert!(allocs > 0);
+        assert_eq!(allocs, deallocs);
+    }
+
+    #[test]
+    fn try_reserve_exact_on_non_empty_map() {
+        let mut map: FlatMap<u32, u32, Global> = FlatMap::new_in(Global);
+        for i in 0..10 {
+            map.insert(i, i);
+        }
+        assert!(map.try_reserve_exact(10).is_ok());
+        assert!(map.capacity() >= 20);
+        assert_eq!(map.len(), 10);
+        for i in 0..10 {
+            assert_eq!(map.get(&i), Some(&i));
+        }
     }
 
     #[test]
