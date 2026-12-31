@@ -824,3 +824,130 @@ fn test_matches_btree_map_differential() {
         model.into_iter().collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn test_capacity_reserve_and_shrink() {
+    let map: FlatMap<u32, u32> = FlatMap::with_capacity(10);
+    assert!(map.capacity() >= 10);
+    assert_eq!(map.len(), 0);
+
+    let mut map = FlatMap::new();
+    map.reserve(16);
+    assert!(map.capacity() >= 16);
+    map.reserve_exact(32);
+    assert!(map.capacity() >= 32);
+
+    for i in 0..100 {
+        map.insert(i, i);
+    }
+    assert_eq!(map.len(), 100);
+    map.shrink_to_fit();
+    // Shrink must not drop entries or break lookups.
+    for i in 0..100 {
+        assert_eq!(map.get(&i), Some(&i));
+    }
+    assert!(map.capacity() >= 100);
+}
+
+#[test]
+fn test_keys_values_and_values_mut() {
+    let mut map: FlatMap<u32, u32> = (0..10).map(|i| (i, i * 10)).collect();
+
+    assert_eq!(
+        map.keys().copied().collect::<Vec<_>>(),
+        (0..10).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        map.keys().rev().copied().collect::<Vec<_>>(),
+        (0..10).rev().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        map.values().copied().collect::<Vec<_>>(),
+        (0..10).map(|i| i * 10).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        map.values().rev().copied().collect::<Vec<_>>(),
+        (0..10).rev().map(|i| i * 10).collect::<Vec<_>>()
+    );
+
+    // Cloning the iterators yields independent cursors.
+    let mut keys = map.keys();
+    keys.next();
+    let mut cloned = keys.clone();
+    assert_eq!(keys.next(), Some(&1));
+    assert_eq!(cloned.next(), Some(&1));
+
+    // ValuesMut: forward and reverse, with ExactSizeIterator state.
+    let mut values = map.values_mut();
+    assert_eq!(values.len(), 10);
+    assert_eq!(values.next(), Some(&mut 0));
+    assert_eq!(values.next_back(), Some(&mut 90));
+    assert_eq!(values.len(), 8);
+    for v in values.by_ref() {
+        *v += 1;
+    }
+    assert_eq!(map.get(&0), Some(&0));
+    assert_eq!(map.get(&1), Some(&11));
+    assert_eq!(map.get(&9), Some(&90));
+}
+
+#[test]
+fn test_entry_or_insert_with_is_lazy() {
+    let mut map: FlatMap<u32, u32> = [(1, 10)].into_iter().collect();
+    let mut calls = 0;
+    let v = map.entry(1).or_insert_with(|| {
+        calls += 1;
+        99
+    });
+    assert_eq!(*v, 10);
+    assert_eq!(calls, 0, "closure must not run for an occupied entry");
+
+    let v = map.entry(2).or_insert_with(|| {
+        calls += 1;
+        20
+    });
+    assert_eq!(*v, 20);
+    assert_eq!(calls, 1);
+    assert_eq!(map.get(&2), Some(&20));
+}
+
+#[test]
+fn test_extend_owned_pairs_and_default() {
+    let mut map: FlatMap<u32, u32> = FlatMap::default();
+    assert!(map.is_empty());
+    map.extend([(3, 30), (1, 10), (2, 20)]);
+    assert_eq!(
+        map.into_iter().collect::<Vec<_>>(),
+        vec![(1, 10), (2, 20), (3, 30)]
+    );
+}
+
+#[test]
+fn test_hash_ord_partial_ord_and_debug() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let a: FlatMap<u32, u32> = [(1, 10), (2, 20)].into_iter().collect();
+    let b: FlatMap<u32, u32> = [(1, 10), (2, 20)].into_iter().collect();
+    let c: FlatMap<u32, u32> = [(1, 10), (2, 21)].into_iter().collect();
+    let d: FlatMap<u32, u32> = [(1, 10)].into_iter().collect();
+
+    // Hash is consistent with Eq.
+    let mut h1 = DefaultHasher::new();
+    a.hash(&mut h1);
+    let mut h2 = DefaultHasher::new();
+    b.hash(&mut h2);
+    assert_eq!(h1.finish(), h2.finish());
+    assert_ne!(a, c);
+
+    // Ord/PartialOrd compare lexicographically by (key, value) pairs.
+    assert!(d < a);
+    assert!(a < c);
+    assert!(a <= b);
+    assert!(a >= b);
+    assert_eq!(a.cmp(&b), std::cmp::Ordering::Equal);
+    assert_eq!(a.partial_cmp(&c), Some(std::cmp::Ordering::Less));
+
+    // Debug prints as a map.
+    assert_eq!(format!("{:?}", a), "{1: 10, 2: 20}");
+}
