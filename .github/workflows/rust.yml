@@ -28,3 +28,14 @@ jobs:
         run: cargo test --no-default-features --features serde1
       - name: Test (no_std + allocator-api)
         run: cargo test --no-default-features --features allocator-api
+
+  msrv:
+    name: MSRV (1.101)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MSRV toolchain
+        uses: dtolnay/rust-toolchain@1.101
+      - name: Test (all features)
+        run: cargo test --all-features
