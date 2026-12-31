@@ -70,7 +70,7 @@ fn bench_flat_map_get(c: &mut Criterion) {
         c.bench_function(&format!("flat_map_get/{n}"), |b| {
             b.iter(|| {
                 let key = rng.random_range(0..n as u64);
-                black_box(map.get(&key))
+                black_box(map.get(&key).copied())
             })
         });
     }
@@ -109,8 +109,230 @@ fn bench_btree_map_get(c: &mut Criterion) {
         c.bench_function(&format!("btree_map_get/{n}"), |b| {
             b.iter(|| {
                 let key = rng.random_range(0..n as u64);
-                black_box(map.get(&key))
+                black_box(map.get(&key).copied())
             })
+        });
+    }
+}
+
+fn bench_flat_map_get_miss(c: &mut Criterion) {
+    for &n in &SIZES {
+        let map = flat_map_of(n);
+        let mut rng = seeded_rng();
+        c.bench_function(&format!("flat_map_get_miss/{n}"), |b| {
+            b.iter(|| {
+                let key = n as u64 + rng.random_range(0..n as u64);
+                black_box(map.get(&key).copied())
+            })
+        });
+    }
+}
+
+fn bench_btree_map_get_miss(c: &mut Criterion) {
+    for &n in &SIZES {
+        let map = btree_map_of(n);
+        let mut rng = seeded_rng();
+        c.bench_function(&format!("btree_map_get_miss/{n}"), |b| {
+            b.iter(|| {
+                let key = n as u64 + rng.random_range(0..n as u64);
+                black_box(map.get(&key).copied())
+            })
+        });
+    }
+}
+
+// Insert a brand-new key (shift cost), into a fresh half-full map per
+// iteration so every measured insert is a genuine insertion.
+fn bench_flat_map_insert_new(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("flat_map_insert_new/{n}"), |b| {
+            b.iter_batched(
+                || {
+                    let map = flat_map_of(n / 2);
+                    let rng = seeded_rng();
+                    (map, rng)
+                },
+                |(mut map, mut rng)| {
+                    let key = n as u64 / 2 + rng.random_range(0..n as u64 / 2);
+                    black_box(map.insert(key, rng.random()));
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_btree_map_insert_new(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("btree_map_insert_new/{n}"), |b| {
+            b.iter_batched(
+                || {
+                    let map = btree_map_of(n / 2);
+                    let rng = seeded_rng();
+                    (map, rng)
+                },
+                |(mut map, mut rng)| {
+                    let key = n as u64 / 2 + rng.random_range(0..n as u64 / 2);
+                    black_box(map.insert(key, rng.random()));
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_flat_map_remove(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("flat_map_remove/{n}"), |b| {
+            b.iter_batched(
+                || {
+                    let map = flat_map_of(n);
+                    let rng = seeded_rng();
+                    (map, rng)
+                },
+                |(mut map, mut rng)| {
+                    let key = rng.random_range(0..n as u64);
+                    black_box(map.remove(&key))
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_btree_map_remove(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("btree_map_remove/{n}"), |b| {
+            b.iter_batched(
+                || {
+                    let map = btree_map_of(n);
+                    let rng = seeded_rng();
+                    (map, rng)
+                },
+                |(mut map, mut rng)| {
+                    let key = rng.random_range(0..n as u64);
+                    black_box(map.remove(&key))
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_flat_map_contains_key(c: &mut Criterion) {
+    for &n in &SIZES {
+        let map = flat_map_of(n);
+        let mut rng = seeded_rng();
+        c.bench_function(&format!("flat_map_contains_key/{n}"), |b| {
+            b.iter(|| {
+                let key = rng.random_range(0..n as u64);
+                black_box(map.contains_key(&key))
+            })
+        });
+    }
+}
+
+fn bench_btree_map_contains_key(c: &mut Criterion) {
+    for &n in &SIZES {
+        let map = btree_map_of(n);
+        let mut rng = seeded_rng();
+        c.bench_function(&format!("btree_map_contains_key/{n}"), |b| {
+            b.iter(|| {
+                let key = rng.random_range(0..n as u64);
+                black_box(map.contains_key(&key))
+            })
+        });
+    }
+}
+
+fn bench_flat_map_get_mut(c: &mut Criterion) {
+    for &n in &SIZES {
+        let mut map = flat_map_of(n);
+        let mut rng = seeded_rng();
+        c.bench_function(&format!("flat_map_get_mut/{n}"), |b| {
+            b.iter(|| {
+                let key = rng.random_range(0..n as u64);
+                if let Some(v) = map.get_mut(&key) {
+                    *v = rng.random();
+                }
+                black_box(map.get(&key).copied())
+            })
+        });
+    }
+}
+
+fn bench_flat_map_entry_occupied(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("flat_map_entry_occupied/{n}"), |b| {
+            b.iter_batched(
+                || {
+                    let map = flat_map_of(n);
+                    let rng = seeded_rng();
+                    (map, rng)
+                },
+                |(mut map, mut rng)| {
+                    let key = rng.random_range(0..n as u64);
+                    black_box(*map.entry(key).or_insert(rng.random()))
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_flat_map_entry_vacant(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("flat_map_entry_vacant/{n}"), |b| {
+            b.iter_batched(
+                || {
+                    let map = flat_map_of(n);
+                    let rng = seeded_rng();
+                    (map, rng)
+                },
+                |(mut map, mut rng)| {
+                    let key = n as u64 + rng.random_range(0..n as u64);
+                    black_box(*map.entry(key).or_insert(rng.random()))
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_btree_map_entry_occupied(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("btree_map_entry_occupied/{n}"), |b| {
+            b.iter_batched(
+                || {
+                    let map = btree_map_of(n);
+                    let rng = seeded_rng();
+                    (map, rng)
+                },
+                |(mut map, mut rng)| {
+                    let key = rng.random_range(0..n as u64);
+                    black_box(*map.entry(key).or_insert(rng.random()))
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_btree_map_entry_vacant(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("btree_map_entry_vacant/{n}"), |b| {
+            b.iter_batched(
+                || {
+                    let map = btree_map_of(n);
+                    let rng = seeded_rng();
+                    (map, rng)
+                },
+                |(mut map, mut rng)| {
+                    let key = n as u64 + rng.random_range(0..n as u64);
+                    black_box(*map.entry(key).or_insert(rng.random()))
+                },
+                BatchSize::PerIteration,
+            );
         });
     }
 }
@@ -122,6 +344,19 @@ criterion_group!(
     bench_flat_map_get,
     bench_btree_map_from_iter,
     bench_btree_map_insert,
-    bench_btree_map_get
+    bench_btree_map_get,
+    bench_flat_map_get_miss,
+    bench_btree_map_get_miss,
+    bench_flat_map_insert_new,
+    bench_btree_map_insert_new,
+    bench_flat_map_remove,
+    bench_btree_map_remove,
+    bench_flat_map_contains_key,
+    bench_btree_map_contains_key,
+    bench_flat_map_get_mut,
+    bench_flat_map_entry_occupied,
+    bench_flat_map_entry_vacant,
+    bench_btree_map_entry_occupied,
+    bench_btree_map_entry_vacant
 );
 criterion_main!(benches);
