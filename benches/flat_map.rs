@@ -1,4 +1,4 @@
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use flat_map::FlatMap;
 use rand::RngExt;
 use rand::SeedableRng;
@@ -11,91 +11,108 @@ use std::iter::FromIterator;
 type Key = u64;
 type Value = u64;
 
-const NUM_KEYS: usize = 2 << 12;
-const NUM_VALUES: usize = 1 << 12;
 const SEED: u64 = 0x5eed;
+
+// Sizes are powers of two so the shuffled key permutation below is
+// exact (an odd multiplier permutes residues mod 2^k).
+const SIZES: [usize; 3] = [1 << 10, 1 << 16, 1 << 20];
 
 fn seeded_rng() -> StdRng {
     StdRng::seed_from_u64(SEED)
 }
 
-fn key_vals(num_keys: usize, num_values: usize) -> Vec<(Key, Value)> {
+/// `n` distinct keys in shuffled order, with random values.
+fn shuffled_pairs(n: usize) -> Vec<(Key, Value)> {
     let mut rng = seeded_rng();
-    (0..num_keys * num_values)
-        .map(|i| (i as Key, rng.random()))
+    (0..n as u64)
+        .map(|i| (i.wrapping_mul(2654435761) % n as u64, rng.random()))
         .collect()
 }
 
-fn flat_map_setup() -> (FlatMap<Key, Value>, Vec<Key>) {
-    let key_vals = key_vals(NUM_KEYS, NUM_VALUES);
-    let keys: Vec<Key> = (0..NUM_KEYS * NUM_VALUES).map(|i| i as Key).collect();
-    let map: FlatMap<_, _> = key_vals.into_iter().collect();
-    (map, keys)
+fn flat_map_of(n: usize) -> FlatMap<Key, Value> {
+    shuffled_pairs(n).into_iter().collect()
 }
 
-fn btree_map_setup() -> (BTreeMap<Key, Value>, Vec<Key>) {
-    let key_vals = key_vals(NUM_KEYS, NUM_VALUES);
-    let keys: Vec<Key> = (0..NUM_KEYS * NUM_VALUES).map(|i| i as Key).collect();
-    let map = BTreeMap::from_iter(key_vals);
-    (map, keys)
+fn btree_map_of(n: usize) -> BTreeMap<Key, Value> {
+    shuffled_pairs(n).into_iter().collect()
 }
 
 fn bench_flat_map_from_iter(c: &mut Criterion) {
-    let key_vals = key_vals(1 << 10, 1 << 10);
-    c.bench_function("flat_map_from_iter", |b| {
-        b.iter(|| black_box(FlatMap::<Key, Value, Global>::from_iter(key_vals.clone())))
-    });
+    for &n in &SIZES {
+        let input = shuffled_pairs(n);
+        c.bench_function(&format!("flat_map_from_iter/{n}"), |b| {
+            b.iter_batched(
+                || input.clone(),
+                |pairs| black_box(FlatMap::<Key, Value, Global>::from_iter(pairs)),
+                BatchSize::PerIteration,
+            );
+        });
+    }
 }
 
 fn bench_flat_map_insert(c: &mut Criterion) {
-    let (mut map, keys) = flat_map_setup();
-    let mut rng = seeded_rng();
-    c.bench_function("flat_map_insert", |b| {
-        b.iter(|| {
-            let i = rng.random_range(0..keys.len());
-            black_box(map.insert(keys[i], rng.random()));
-        })
-    });
+    for &n in &SIZES {
+        let mut map = flat_map_of(n);
+        let mut rng = seeded_rng();
+        c.bench_function(&format!("flat_map_insert/{n}"), |b| {
+            b.iter(|| {
+                let key = rng.random_range(0..n as u64);
+                black_box(map.insert(key, rng.random()));
+            })
+        });
+    }
 }
 
 fn bench_flat_map_get(c: &mut Criterion) {
-    let (map, keys) = flat_map_setup();
-    let mut rng = seeded_rng();
-    c.bench_function("flat_map_get", |b| {
-        b.iter(|| {
-            let i = rng.random_range(0..keys.len());
-            black_box(map.get(&keys[i]))
-        })
-    });
+    for &n in &SIZES {
+        let map = flat_map_of(n);
+        let mut rng = seeded_rng();
+        c.bench_function(&format!("flat_map_get/{n}"), |b| {
+            b.iter(|| {
+                let key = rng.random_range(0..n as u64);
+                black_box(map.get(&key))
+            })
+        });
+    }
 }
 
 fn bench_btree_map_from_iter(c: &mut Criterion) {
-    let key_vals = key_vals(1 << 10, 1 << 10);
-    c.bench_function("btree_map_from_iter", |b| {
-        b.iter(|| black_box(BTreeMap::from_iter(key_vals.clone())))
-    });
+    for &n in &SIZES {
+        let input = shuffled_pairs(n);
+        c.bench_function(&format!("btree_map_from_iter/{n}"), |b| {
+            b.iter_batched(
+                || input.clone(),
+                |pairs| black_box(BTreeMap::from_iter(pairs)),
+                BatchSize::PerIteration,
+            );
+        });
+    }
 }
 
 fn bench_btree_map_insert(c: &mut Criterion) {
-    let (mut map, keys) = btree_map_setup();
-    let mut rng = seeded_rng();
-    c.bench_function("btree_map_insert", |b| {
-        b.iter(|| {
-            let i = rng.random_range(0..keys.len());
-            black_box(map.insert(keys[i], rng.random()));
-        })
-    });
+    for &n in &SIZES {
+        let mut map = btree_map_of(n);
+        let mut rng = seeded_rng();
+        c.bench_function(&format!("btree_map_insert/{n}"), |b| {
+            b.iter(|| {
+                let key = rng.random_range(0..n as u64);
+                black_box(map.insert(key, rng.random()));
+            })
+        });
+    }
 }
 
 fn bench_btree_map_get(c: &mut Criterion) {
-    let (map, keys) = btree_map_setup();
-    let mut rng = seeded_rng();
-    c.bench_function("btree_map_get", |b| {
-        b.iter(|| {
-            let i = rng.random_range(0..keys.len());
-            black_box(map.get(&keys[i]))
-        })
-    });
+    for &n in &SIZES {
+        let map = btree_map_of(n);
+        let mut rng = seeded_rng();
+        c.bench_function(&format!("btree_map_get/{n}"), |b| {
+            b.iter(|| {
+                let key = rng.random_range(0..n as u64);
+                black_box(map.get(&key))
+            })
+        });
+    }
 }
 
 criterion_group!(
