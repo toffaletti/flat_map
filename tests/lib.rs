@@ -1022,3 +1022,55 @@ fn test_hash_ord_partial_ord_and_debug() {
     // Debug prints as a map.
     assert_eq!(format!("{:?}", a), "{1: 10, 2: 20}");
 }
+
+#[test]
+fn test_vacant_entry_key() {
+    let mut map: FlatMap<u32, u32> = [(1, 10)].into_iter().collect();
+    match map.entry(42) {
+        Vacant(view) => {
+            assert_eq!(*view.key(), 42);
+            assert_eq!(*view.insert(420), 420);
+        }
+        Occupied(_) => unreachable!(),
+    }
+    assert_eq!(map.get(&42), Some(&420));
+}
+
+#[test]
+fn test_from_iter_from_references() {
+    let pairs = [(1, 10), (3, 30), (2, 20)];
+    let map: FlatMap<u32, u32> = pairs.iter().map(|&(k, v)| (k, v)).collect();
+    assert_eq!(
+        map.into_iter().collect::<Vec<_>>(),
+        vec![(1, 10), (2, 20), (3, 30)]
+    );
+}
+
+#[test]
+fn test_iterators_are_fused() {
+    let mut map: FlatMap<u32, u32> = [(1, 10)].into_iter().collect();
+    let mut it = map.iter();
+    assert_eq!(it.next(), Some((&1, &10)));
+    assert_eq!(it.next(), None);
+    assert_eq!(it.next(), None, "fused iterators stay exhausted");
+
+    let mut keys = map.keys();
+    assert_eq!(keys.next(), Some(&1));
+    assert_eq!(keys.next(), None);
+    assert_eq!(keys.next(), None);
+
+    let mut values = map.values();
+    assert_eq!(values.next(), Some(&10));
+    assert_eq!(values.next(), None);
+    assert_eq!(values.next(), None);
+
+    let mut values_mut = map.values_mut();
+    assert_eq!(values_mut.next(), Some(&mut 10));
+    assert_eq!(values_mut.next(), None);
+    assert_eq!(values_mut.next(), None);
+
+    let mut into_it = map.into_iter();
+    assert_eq!(into_it.next(), Some((1, 10)));
+    assert_eq!(into_it.next(), None);
+    assert_eq!(into_it.next(), None);
+}
