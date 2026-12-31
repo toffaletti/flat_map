@@ -605,6 +605,7 @@ mod allocator_api {
     use super::FlatMap;
     use std::alloc::{AllocError, Allocator, Global, Layout, System};
     use std::ptr::NonNull;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
@@ -679,8 +680,13 @@ mod allocator_api {
         }
     }
 
+    // Serializes the two tests that assert on the shared static
+    // allocation counters, so they don't race each other.
+    static COUNTER_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn custom_allocator_is_used() {
+        let _guard = COUNTER_LOCK.lock().unwrap();
         let before = Counting::new().allocations.load(Ordering::SeqCst);
         let mut map = FlatMap::with_capacity_in(8, Counting::new());
         map.insert(1, 10);
@@ -695,6 +701,7 @@ mod allocator_api {
 
     #[test]
     fn deallocations_balance_allocations_on_drop() {
+        let _guard = COUNTER_LOCK.lock().unwrap();
         // Each allocation (including buffers freed by growth) must be
         // matched by exactly one deallocation once the map is dropped.
         let before_alloc = Counting::new().allocations.load(Ordering::SeqCst);
