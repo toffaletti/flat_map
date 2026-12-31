@@ -16,7 +16,7 @@ readme = "README.md"
 keywords = ["map", "data-structure"]
 categories = ["data-structures"]
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 
 include = [
     "src/*.rs",
@@ -25,6 +25,7 @@ include = [
     "Cargo.toml",
     "README.md",
     "LICENSE",
+    "CHANGELOG.md",
 ]
 
 [lib]
