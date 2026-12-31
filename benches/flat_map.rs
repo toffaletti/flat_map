@@ -337,6 +337,218 @@ fn bench_btree_map_entry_vacant(c: &mut Criterion) {
     }
 }
 
+fn bench_flat_map_iter(c: &mut Criterion) {
+    for &n in &SIZES {
+        let map = flat_map_of(n);
+        c.bench_function(&format!("flat_map_iter/{n}"), |b| {
+            b.iter(|| {
+                let sum: u64 = map.iter().map(|(_, &v)| v).sum();
+                black_box(sum)
+            })
+        });
+    }
+}
+
+fn bench_btree_map_iter(c: &mut Criterion) {
+    for &n in &SIZES {
+        let map = btree_map_of(n);
+        c.bench_function(&format!("btree_map_iter/{n}"), |b| {
+            b.iter(|| {
+                let sum: u64 = map.iter().map(|(_, &v)| v).sum();
+                black_box(sum)
+            })
+        });
+    }
+}
+
+fn bench_flat_map_iter_mut(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("flat_map_iter_mut/{n}"), |b| {
+            b.iter_batched(
+                || flat_map_of(n),
+                |mut map| {
+                    let sum: u64 = map
+                        .iter_mut()
+                        .map(|(_, v)| {
+                            *v = v.wrapping_add(1);
+                            *v
+                        })
+                        .sum();
+                    black_box(sum)
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_flat_map_keys(c: &mut Criterion) {
+    for &n in &SIZES {
+        let map = flat_map_of(n);
+        c.bench_function(&format!("flat_map_keys/{n}"), |b| {
+            b.iter(|| black_box(map.keys().count()))
+        });
+    }
+}
+
+fn bench_flat_map_values(c: &mut Criterion) {
+    for &n in &SIZES {
+        let map = flat_map_of(n);
+        c.bench_function(&format!("flat_map_values/{n}"), |b| {
+            b.iter(|| {
+                let sum: u64 = map.values().copied().sum();
+                black_box(sum)
+            })
+        });
+    }
+}
+
+fn bench_flat_map_values_mut(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("flat_map_values_mut/{n}"), |b| {
+            b.iter_batched(
+                || flat_map_of(n),
+                |mut map| {
+                    let sum: u64 = map
+                        .values_mut()
+                        .map(|v| {
+                            *v = v.wrapping_add(1);
+                            *v
+                        })
+                        .sum();
+                    black_box(sum)
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_flat_map_into_iter(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("flat_map_into_iter/{n}"), |b| {
+            b.iter_batched(
+                || flat_map_of(n),
+                |map| black_box(map.into_iter().map(|(_, v)| v).sum::<u64>()),
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_flat_map_append(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("flat_map_append/{n}"), |b| {
+            b.iter_batched(
+                || {
+                    let a = flat_map_of(n / 2);
+                    // Disjoint upper half: keys n/2..n.
+                    let b: FlatMap<Key, Value> =
+                        (n as u64 / 2..n as u64).map(|k| (k, k * 7)).collect();
+                    (a, b)
+                },
+                |(mut a, mut b)| {
+                    a.append(&mut b);
+                    black_box(a.len())
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_btree_map_append(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("btree_map_append/{n}"), |b| {
+            b.iter_batched(
+                || {
+                    let a = btree_map_of(n / 2);
+                    let b: BTreeMap<Key, Value> =
+                        (n as u64 / 2..n as u64).map(|k| (k, k * 7)).collect();
+                    (a, b)
+                },
+                |(mut a, mut b)| {
+                    a.append(&mut b);
+                    black_box(a.len())
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_flat_map_split_off(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("flat_map_split_off/{n}"), |b| {
+            b.iter_batched(
+                || (flat_map_of(n), n as u64 / 2),
+                |(mut map, mid)| {
+                    let right = map.split_off(&mid);
+                    black_box((map.len(), right.len()))
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_btree_map_split_off(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("btree_map_split_off/{n}"), |b| {
+            b.iter_batched(
+                || (btree_map_of(n), n as u64 / 2),
+                |(mut map, mid)| {
+                    let right = map.split_off(&mid);
+                    black_box((map.len(), right.len()))
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_flat_map_retain(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("flat_map_retain/{n}"), |b| {
+            b.iter_batched(
+                || flat_map_of(n),
+                |mut map| {
+                    map.retain(|k, _| k % 2 == 0);
+                    black_box(map.len())
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_btree_map_retain(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("btree_map_retain/{n}"), |b| {
+            b.iter_batched(
+                || btree_map_of(n),
+                |mut map| {
+                    map.retain(|k, _| k % 2 == 0);
+                    black_box(map.len())
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
+fn bench_flat_map_into_inner(c: &mut Criterion) {
+    for &n in &SIZES {
+        c.bench_function(&format!("flat_map_into_inner/{n}"), |b| {
+            b.iter_batched(
+                || flat_map_of(n),
+                |map| black_box(map.into_inner().into_iter().map(|(_, v)| v).sum::<u64>()),
+                BatchSize::PerIteration,
+            );
+        });
+    }
+}
+
 criterion_group!(
     benches,
     bench_flat_map_from_iter,
@@ -357,6 +569,20 @@ criterion_group!(
     bench_flat_map_entry_occupied,
     bench_flat_map_entry_vacant,
     bench_btree_map_entry_occupied,
-    bench_btree_map_entry_vacant
+    bench_btree_map_entry_vacant,
+    bench_flat_map_iter,
+    bench_btree_map_iter,
+    bench_flat_map_iter_mut,
+    bench_flat_map_keys,
+    bench_flat_map_values,
+    bench_flat_map_values_mut,
+    bench_flat_map_into_iter,
+    bench_flat_map_append,
+    bench_btree_map_append,
+    bench_flat_map_split_off,
+    bench_btree_map_split_off,
+    bench_flat_map_retain,
+    bench_btree_map_retain,
+    bench_flat_map_into_inner
 );
 criterion_main!(benches);
