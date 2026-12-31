@@ -1,5 +1,6 @@
 use self::Entry::*;
 use alloc::alloc::Global;
+#[cfg(feature = "allocator-api")]
 use alloc::collections::TryReserveError;
 use alloc::vec;
 use alloc::vec::Vec;
