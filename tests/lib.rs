@@ -594,8 +594,10 @@ mod allocator_api {
 
         let map: FlatMap<i32, i32, System> =
             FlatMap::from_iter_in([(1, 10), (2, 20), (1, 100)], System);
+        // Duplicate keys are deduplicated; with the unstable sort the
+        // surviving value for a duplicate key is unspecified.
         assert_eq!(map.len(), 2);
-        assert_eq!(map.get(&1), Some(&10)); // dedup keeps the first occurrence
+        assert!(matches!(map.get(&1), Some(&10) | Some(&100)));
     }
 
     #[test]

@@ -137,9 +137,15 @@ impl<K, V, A: Allocator> FlatMap<K, V, A> {
     where
         K: Ord,
     {
-        let mut vec: Vec<(K, V), A> = Vec::new_in(alloc);
+        // Pre-size from the lower bound of the size hint (exact for
+        // ranges, arrays, and Vec iterators) to avoid realloc growth.
+        // Unstable sort is faster, but which value survives `dedup_by`
+        // for duplicate keys is unspecified (previously the first
+        // occurrence in input order won). See the 0.2.0 changelog.
+        let iter = iter.into_iter();
+        let mut vec: Vec<(K, V), A> = Vec::with_capacity_in(iter.size_hint().0, alloc);
         vec.extend(iter);
-        vec.sort_by(|kv1, kv2| kv1.0.cmp(&kv2.0));
+        vec.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         vec.dedup_by(|kv1, kv2| kv1.0 == kv2.0);
         Self { v: vec }
     }
@@ -172,6 +178,7 @@ impl<K, V, A: Allocator> FlatMap<K, V, A> {
         self.v.shrink_to_fit()
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         self.v.len()
     }
@@ -188,10 +195,12 @@ impl<K, V, A: Allocator> FlatMap<K, V, A> {
     /// a.insert("1", "a");
     /// assert!(!a.is_empty());
     /// ```
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.v.is_empty()
     }
 
+    #[inline]
     pub fn iter<'r>(&'r self) -> Iter<'r, K, V> {
         Iter {
             inner: self.v.iter(),
@@ -247,8 +256,32 @@ impl<K, V, A: Allocator> FlatMap<K, V, A> {
 }
 
 impl<K: Ord, V, A: Allocator> FlatMap<K, V, A> {
+    /// Binary-searches for `key`, returning `Ok(index)` on a hit or
+    /// `Err(insertion_point)` on a miss.
+    ///
+    /// All key lookups go through this (and [`Self::search_borrowed`])
+    /// so the search strategy lives in exactly one place.
+    ///
+    /// Note: a first/last-element short-circuit was tried and measured
+    /// slower on uniform-random lookups (an extra probe for every
+    /// non-edge lookup), so plain binary search is used.
+    #[inline]
+    fn search_key(&self, key: &K) -> Result<usize, usize> {
+        self.v[..].binary_search_by(|(k, _)| k.cmp(key))
+    }
+
+    /// Like [`Self::search_key`], but looks up by a borrowed key.
+    #[inline]
+    fn search_borrowed<Q: ?Sized + Ord>(&self, q: &Q) -> Result<usize, usize>
+    where
+        K: Borrow<Q>,
+    {
+        self.v[..].binary_search_by(|(k, _)| k.borrow().cmp(q))
+    }
+
+    #[inline]
     pub fn insert(&mut self, key: K, mut v: V) -> Option<V> {
-        match self.v[..].binary_search_by(|(k, _)| k.cmp(&key)) {
+        match self.search_key(&key) {
             Err(i) => {
                 self.v.insert(i, (key, v));
                 None
@@ -273,11 +306,12 @@ impl<K: Ord, V, A: Allocator> FlatMap<K, V, A> {
         }
     }
 
+    #[inline]
     pub fn split_off(&mut self, key: &K) -> Self
     where
         A: Clone,
     {
-        match self.v[..].binary_search_by(|(k, _)| k.cmp(key)) {
+        match self.search_key(key) {
             Err(_) => Self {
                 v: Vec::new_in(self.v.allocator().clone()),
             },
@@ -288,12 +322,13 @@ impl<K: Ord, V, A: Allocator> FlatMap<K, V, A> {
         }
     }
 
+    #[inline]
     pub fn get<Q>(&self, q: &Q) -> Option<&V>
     where
         Q: ?Sized + Ord,
         K: Borrow<Q>,
     {
-        match self.v[..].binary_search_by(|(k, _)| k.borrow().cmp(q)) {
+        match self.search_borrowed(q) {
             Err(_) => None,
             Ok(idx) => {
                 let (_, v) = &self.v[idx];
@@ -302,6 +337,7 @@ impl<K: Ord, V, A: Allocator> FlatMap<K, V, A> {
         }
     }
 
+    #[inline]
     pub fn contains_key<Q>(&self, k: &Q) -> bool
     where
         Q: ?Sized + Ord,
@@ -322,12 +358,13 @@ impl<K: Ord, V, A: Allocator> FlatMap<K, V, A> {
     /// m.get_mut(&1).unwrap().push_str("bar");
     /// assert_eq!("foobar", m.get_mut(&1).unwrap());
     /// ```
+    #[inline]
     pub fn get_mut<Q>(&mut self, q: &Q) -> Option<&mut V>
     where
         Q: ?Sized + Ord,
         K: Borrow<Q>,
     {
-        match self.v[..].binary_search_by(|(k, _)| k.borrow().cmp(q)) {
+        match self.search_borrowed(q) {
             Err(_) => None,
             Ok(idx) => match self.v.get_mut(idx) {
                 Some(&mut (_, ref mut v)) => Some(v),
@@ -336,8 +373,9 @@ impl<K: Ord, V, A: Allocator> FlatMap<K, V, A> {
         }
     }
 
+    #[inline]
     pub fn entry(&mut self, key: K) -> Entry<'_, K, V, A> {
-        match self.v[..].binary_search_by(|(k, _)| k.cmp(&key)) {
+        match self.search_key(&key) {
             Err(i) => Vacant(VacantEntry {
                 v: &mut self.v,
                 key,
@@ -350,12 +388,13 @@ impl<K: Ord, V, A: Allocator> FlatMap<K, V, A> {
         }
     }
 
+    #[inline]
     pub fn remove<Q>(&mut self, q: &Q) -> Option<V>
     where
         Q: ?Sized + Ord,
         K: Borrow<Q>,
     {
-        match self.v[..].binary_search_by(|(k, _)| k.borrow().cmp(q)) {
+        match self.search_borrowed(q) {
             Err(_) => None,
             Ok(i) => {
                 let (_, value) = self.v.remove(i);
@@ -578,9 +617,15 @@ impl<K: Ord, V, A: Allocator + Default> FromIterator<(K, V)> for FlatMap<K, V, A
     fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> FlatMap<K, V, A> {
         // `Vec<T, A>` has no generic `FromIterator` on stable, so build
         // the backing vec explicitly from the default allocator.
-        let mut vec: Vec<(K, V), A> = Vec::new_in(A::default());
+        // Pre-size from the size-hint lower bound (exact for ranges,
+        // arrays, and Vec iterators) to avoid realloc growth.
+        // Unstable sort is faster, but which value survives `dedup_by`
+        // for duplicate keys is unspecified (previously the first
+        // occurrence in input order won). See the 0.2.0 changelog.
+        let iter = iter.into_iter();
+        let mut vec: Vec<(K, V), A> = Vec::with_capacity_in(iter.size_hint().0, A::default());
         vec.extend(iter);
-        vec.sort_by(|kv1, kv2| kv1.0.cmp(&kv2.0));
+        vec.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         vec.dedup_by(|kv1, kv2| kv1.0 == kv2.0);
         Self { v: vec }
     }
