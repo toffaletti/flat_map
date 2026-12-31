@@ -604,9 +604,9 @@ fn test_serde_empty_map() {
 mod allocator_api {
     use super::FlatMap;
     use std::alloc::{AllocError, Allocator, Global, Layout, System};
+    use std::cell::Cell;
     use std::ptr::NonNull;
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::rc::Rc;
 
     #[test]
     fn new_in_and_with_capacity_in() {
@@ -645,10 +645,13 @@ mod allocator_api {
 
     // Counting allocator delegating to `Global`, used to verify that
     // `FlatMap` really allocates through the supplied allocator.
+    // Per-instance counters (shared across clones of one allocator),
+    // so parallel tests using distinct `Counting` instances don't
+    // pollute each other's counts.
     #[derive(Clone)]
     struct Counting {
-        allocations: &'static AtomicUsize,
-        deallocations: &'static AtomicUsize,
+        allocations: Rc<Cell<usize>>,
+        deallocations: Rc<Cell<usize>>,
     }
 
     impl Default for Counting {
@@ -659,64 +662,56 @@ mod allocator_api {
 
     impl Counting {
         fn new() -> Self {
-            static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
-            static DEALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
             Self {
-                allocations: &ALLOCATIONS,
-                deallocations: &DEALLOCATIONS,
+                allocations: Rc::new(Cell::new(0)),
+                deallocations: Rc::new(Cell::new(0)),
             }
         }
     }
 
     unsafe impl Allocator for Counting {
         fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-            self.allocations.fetch_add(1, Ordering::SeqCst);
+            self.allocations.set(self.allocations.get() + 1);
             Global.allocate(layout)
         }
 
         unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
-            self.deallocations.fetch_add(1, Ordering::SeqCst);
+            self.deallocations.set(self.deallocations.get() + 1);
             unsafe { Global.deallocate(ptr, layout) }
         }
     }
 
-    // Serializes the two tests that assert on the shared static
-    // allocation counters, so they don't race each other.
-    static COUNTER_LOCK: Mutex<()> = Mutex::new(());
-
     #[test]
     fn custom_allocator_is_used() {
-        let _guard = COUNTER_LOCK.lock().unwrap();
-        let before = Counting::new().allocations.load(Ordering::SeqCst);
-        let mut map = FlatMap::with_capacity_in(8, Counting::new());
+        let alloc = Counting::new();
+        assert_eq!(alloc.allocations.get(), 0);
+        let mut map = FlatMap::with_capacity_in(8, alloc.clone());
         map.insert(1, 10);
-        let after = Counting::new().allocations.load(Ordering::SeqCst);
-        assert!(after > before, "expected allocations through Counting");
+        assert!(
+            alloc.allocations.get() > 0,
+            "expected allocations through Counting"
+        );
         assert_eq!(map.get(&1), Some(&10));
         assert!(std::ptr::eq(
-            map.allocator().allocations,
-            Counting::new().allocations
+            &*map.allocator().allocations,
+            &*alloc.allocations
         ));
     }
 
     #[test]
     fn deallocations_balance_allocations_on_drop() {
-        let _guard = COUNTER_LOCK.lock().unwrap();
         // Each allocation (including buffers freed by growth) must be
         // matched by exactly one deallocation once the map is dropped.
-        let before_alloc = Counting::new().allocations.load(Ordering::SeqCst);
-        let before_dealloc = Counting::new().deallocations.load(Ordering::SeqCst);
+        let alloc = Counting::new();
         {
-            let mut map: FlatMap<u32, u32, Counting> = FlatMap::new_in(Counting::new());
+            let mut map: FlatMap<u32, u32, Counting> = FlatMap::new_in(alloc.clone());
             for i in 0..100 {
                 map.insert(i, i * 2);
             }
             assert_eq!(map.len(), 100);
         }
-        let allocs = Counting::new().allocations.load(Ordering::SeqCst) - before_alloc;
-        let deallocs = Counting::new().deallocations.load(Ordering::SeqCst) - before_dealloc;
-        assert!(allocs > 0);
-        assert_eq!(allocs, deallocs);
+        assert!(alloc.allocations.get() > 0);
+        assert_eq!(alloc.allocations.get(), alloc.deallocations.get());
     }
 
     #[test]
