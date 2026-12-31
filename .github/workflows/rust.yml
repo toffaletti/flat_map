@@ -32,10 +32,17 @@ jobs:
   msrv:
     name: MSRV (1.101)
     runs-on: ubuntu-latest
+    # RUSTUP_TOOLCHAIN outranks the repo's rust-toolchain.toml
+    # (channel = "stable"), which would otherwise select the
+    # runner's preinstalled stable (1.100.1) instead of 1.101.0.
+    env:
+      RUSTUP_TOOLCHAIN: "1.101.0"
 
     steps:
       - uses: actions/checkout@v4
       - name: Install MSRV toolchain
         uses: dtolnay/rust-toolchain@1.101
+      - name: Show toolchain
+        run: rustc --version
       - name: Test (all features)
         run: cargo test --all-features
