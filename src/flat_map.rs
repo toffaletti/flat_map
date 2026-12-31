@@ -10,7 +10,7 @@ use core::cmp::Ordering;
 use core::fmt;
 use core::fmt::Debug;
 use core::hash::{Hash, Hasher};
-use core::iter::{FromIterator, Map, Zip};
+use core::iter::{FromIterator, FusedIterator, Map, Zip};
 use core::mem::swap;
 use core::ops::{Index, IndexMut};
 use core::slice;
@@ -490,6 +490,11 @@ impl<'a, K: Ord, V, A: Allocator> Entry<'a, K, V, A> {
 }
 
 impl<'a, K: Ord, V, A: Allocator> VacantEntry<'a, K, V, A> {
+    /// Returns a reference to the key that would be inserted.
+    pub fn key(&self) -> &K {
+        &self.key
+    }
+
     pub fn insert(self, value: V) -> &'a mut V {
         self.keys.insert(self.index, self.key);
         self.values.insert(self.index, value);
@@ -552,6 +557,7 @@ impl<'a, K, V> DoubleEndedIterator for Iter<'a, K, V> {
 }
 
 impl<'a, K, V> ExactSizeIterator for Iter<'a, K, V> {}
+impl<'a, K, V> FusedIterator for Iter<'a, K, V> {}
 
 impl<'a, K, V> Iterator for IterMut<'a, K, V> {
     type Item = (&'a K, &'a mut V);
@@ -571,6 +577,7 @@ impl<'a, K, V> DoubleEndedIterator for IterMut<'a, K, V> {
 }
 
 impl<'a, K, V> ExactSizeIterator for IterMut<'a, K, V> {}
+impl<'a, K, V> FusedIterator for IterMut<'a, K, V> {}
 
 impl<K, V, A: Allocator> Iterator for IntoIter<K, V, A> {
     type Item = (K, V);
@@ -590,6 +597,7 @@ impl<K, V, A: Allocator> DoubleEndedIterator for IntoIter<K, V, A> {
 }
 
 impl<K, V, A: Allocator> ExactSizeIterator for IntoIter<K, V, A> {}
+impl<K, V, A: Allocator> FusedIterator for IntoIter<K, V, A> {}
 
 impl<K, V, A: Allocator> IntoIterator for FlatMap<K, V, A> {
     type Item = (K, V);
@@ -650,6 +658,7 @@ impl<'a, K, V> DoubleEndedIterator for Keys<'a, K, V> {
 }
 
 impl<'a, K, V> ExactSizeIterator for Keys<'a, K, V> {}
+impl<'a, K, V> FusedIterator for Keys<'a, K, V> {}
 
 impl<'a, K, V> Clone for Values<'a, K, V> {
     fn clone(&self) -> Values<'a, K, V> {
@@ -677,6 +686,7 @@ impl<'a, K, V> DoubleEndedIterator for Values<'a, K, V> {
 }
 
 impl<'a, K, V> ExactSizeIterator for Values<'a, K, V> {}
+impl<'a, K, V> FusedIterator for Values<'a, K, V> {}
 
 impl<K: Ord, V, A: Allocator + Default + Clone> FromIterator<(K, V)> for FlatMap<K, V, A> {
     fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> FlatMap<K, V, A> {
@@ -699,6 +709,14 @@ impl<K: Ord, V, A: Allocator + Default + Clone> FromIterator<(K, V)> for FlatMap
             values.push(v);
         }
         Self { keys, values }
+    }
+}
+
+impl<'a, K: Ord + Copy, V: Copy, A: Allocator + Default + Clone> FromIterator<(&'a K, &'a V)>
+    for FlatMap<K, V, A>
+{
+    fn from_iter<T: IntoIterator<Item = (&'a K, &'a V)>>(iter: T) -> FlatMap<K, V, A> {
+        FlatMap::from_iter(iter.into_iter().map(|(&key, &value)| (key, value)))
     }
 }
 
@@ -789,6 +807,8 @@ impl<'a, K, V> DoubleEndedIterator for ValuesMut<'a, K, V> {
         self.inner.next_back().map(|(_, v)| v)
     }
 }
+
+impl<'a, K, V> FusedIterator for ValuesMut<'a, K, V> {}
 
 impl<'a, K, V> ExactSizeIterator for ValuesMut<'a, K, V> {
     fn len(&self) -> usize {
